@@ -82,6 +82,12 @@ class CustomPaymentOrder(PaymentOrder):
 						f"Invalid mode of transfer for {payment.party_type} - {payment.party} at <b>row #{payment.idx}</b>"
 					)
 				)
+			if payment.bank == self.company_bank and "A2A" not in mode_of_transfer.mode:
+				frappe.throw(
+					_(
+						f"Invalid mode of transfer for {payment.party_type} - {payment.party} at <b>row #{payment.idx}</b>. A2A is required for intra-bank transfers."
+					)
+				)
 
 			if not mode_of_transfer:
 				frappe.throw(_("Define a specific mode of transfer or a default one"))
@@ -228,17 +234,46 @@ class CustomPaymentOrder(PaymentOrder):
 
 		if ref_field and ref_doc_field:
 			for d in self.references:
-				doctype = (
-					self.payment_order_type + " Account"
-					if self.payment_order_type == "Journal Entry"
-					else self.payment_order_type
-				)
+				doctype = self.payment_order_type
+				if self.payment_order_type == "Journal Entry":
+					doctype = "Journal Entry Account"
+					if cancel:
+						status = "Failed"
 				frappe.db.set_value(
 					doctype,
 					d.get(ref_doc_field),
 					ref_field,
 					status,
 				)
+
+	def update_payment_reference_details(self):
+		# [(source field, target field, scrubbed value)]
+		ref_field_map = {
+			"Journal Entry": [
+				(
+					"name",
+					"reference_details",
+					frappe.scrub(self.payment_order_type) + "_account",
+				)
+			],
+		}
+		ref_fields_and_ref_doc_fields = ref_field_map.get(
+			self.payment_order_type, [(None, None, None)]
+		)
+		for source_field, ref_field, ref_doc_field in ref_fields_and_ref_doc_fields:
+			if ref_field and ref_doc_field:
+				for d in self.references:
+					doctype = (
+						self.payment_order_type + " Account"
+						if self.payment_order_type == "Journal Entry"
+						else self.payment_order_type
+					)
+					frappe.db.set_value(
+						doctype,
+						d.get(ref_doc_field),
+						ref_field,
+						d.get(source_field, "") if source_field else "",
+					)
 
 
 @frappe.whitelist()
@@ -283,9 +318,16 @@ def get_party_summary(
 		summary_line_item = {
 			k: v for k, v in zip(_get_unique_key(summarise_field_only=True), key)
 		}
+		if not summary_line_item["bank_account"]:
+			frappe.throw(
+				_(
+					f"Bank account is not set for {summary_line_item['party_type']} - {summary_line_item['party']}."
+				)
+			)
 		party_bank = frappe.db.get_value(
 			"Bank Account", summary_line_item["bank_account"], "bank"
 		)
+
 		company_bank = frappe.db.get_value("Bank Account", company_bank_account, "bank")
 
 		summary_line_item.update(
