@@ -158,6 +158,7 @@ def create_payment_request_custom_fields():
 			"label": "Net Total",
 			"fieldname": "net_total",
 			"fieldtype": "Currency",
+			"options": "currency",
 			"reqd": 1,
 			"insert_after": "transaction_details",
 		},
@@ -173,7 +174,7 @@ def create_payment_request_custom_fields():
 			"label": "Apply Tax Withholding Amount",
 			"fieldname": "apply_tax_withholding_amount",
 			"fieldtype": "Check",
-			"depends_on": "eval:doc.party_type == 'Supplier' && doc.reference_doctype != 'Purchase Invoice' && doc.payment_request_type == 'Outward'",
+			"depends_on": "eval:doc.party_type == 'Supplier' && !!doc.is_adhoc",
 			"insert_after": "currency",
 		},
 		{
@@ -204,6 +205,13 @@ def create_payment_request_custom_fields():
 			"fieldtype": "Small Text",
 			"depends_on": "eval:doc.payment_request_type == 'Outward'",
 			"insert_after": "remark_section",
+		},
+		{
+			"label": "Exchange Rate",
+			"fieldname": "conversion_rate",
+			"fieldtype": "Float",
+			"read_only": 1,
+			"insert_after": "party_account_currency",
 		},
 	]
 
@@ -265,6 +273,22 @@ properties = {
 			"property": "reqd",
 			"property_type": "Check",
 			"value": 0,
+		},
+		{
+			"doctype_or_field": "DocField",
+			"doctype": "Payment Order Reference",
+			"fieldname": "amount",
+			"property": "options",
+			"property_type": "Data",
+			"value": "currency",
+		},
+		{
+			"doctype_or_field": "DocField",
+			"doctype": "Payment Order Reference",
+			"fieldname": "amount",
+			"property": "read_only",
+			"property_type": "Check",
+			"value": 1,
 		},
 	],
 }
@@ -344,10 +368,20 @@ def create_payment_order_custom_fields():
 				"no_copy": 1,
 			},
 			{
+				"label": "Transaction Currency",
+				"fieldname": "currency",
+				"fieldtype": "Link",
+				"options": "Currency",
+				"read_only": 1,
+				"insert_after": "summary",
+			},
+			{
 				"label": "Total",
 				"fieldname": "total",
 				"fieldtype": "Currency",
-				"insert_after": "summary",
+				"read_only": 1,
+				"insert_after": "currency",
+				"options": "currency",
 			},
 			{
 				"label": "Accounting Dimensions",
@@ -485,6 +519,14 @@ def create_payment_order_custom_fields():
 				"insert_after": "branch_code",
 				"fetch_from": "bank_account.account_name",
 			},
+			{
+				"label": "Transaction Currency",
+				"fieldname": "currency",
+				"fieldtype": "Link",
+				"options": "Currency",
+				"read_only": 1,
+				"insert_after": "amount",
+			},
 		],
 	}
 
@@ -506,6 +548,7 @@ def create_payment_entry_custom_fields():
 				"fieldtype": "Link",
 				"options": "DocType",
 				"read_only": 1,
+				"no_copy": 1,
 				"insert_after": "source_section",
 			},
 			{
@@ -531,6 +574,13 @@ def create_bank_account_custom_fields():
 	click.secho(" -> Installing Custom Fields in a Bank Account...")
 	fields = {
 		"Bank Account": [
+			{
+				"label": "Swift Number",
+				"fieldname": "swift_number",
+				"fieldtype": "Data",
+				"insert_after": "bank",
+				"fetch_from": "bank.swift_number",
+			},
 			{
 				"label": "Mobile Number",
 				"fieldname": "mobile_number",
