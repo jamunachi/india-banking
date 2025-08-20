@@ -3,7 +3,7 @@ from frappe import _
 
 
 def validate(doc, method=None):
-	if doc.source_doctype != "Payment Request" or doc.docstatus == 1:
+	if doc.source_doctype == "Payment Request":
 		return
 
 	# Check payment request existence for purchase invoices or purchase orders

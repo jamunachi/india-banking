@@ -13,6 +13,7 @@ from frappe.model.document import Document
 from frappe.utils import cint, cstr, getdate
 from frappe.utils.background_jobs import is_job_enqueued
 
+from india_banking.india_banking.doc_events.payment_order import make_payment_entries
 from india_banking.india_banking.doctype.india_banking_request_log.india_banking_request_log import (
 	create_api_log,
 )
@@ -65,26 +66,45 @@ class BankConnector(Document):
 		pass
 
 	def get_payload(self, payment_order, action=None, otp=None):
-		bank_account = frappe.get_doc(
-			"Bank Account", payment_order.company_bank_account
+		bank_account = frappe.get_value(
+			"Bank Account",
+			payment_order.company_bank_account,
+			[
+				"name",
+				"bank",
+				"iban",
+				"swift_number",
+				"bank_account_no",
+				"account_name",
+				"branch_code",
+				"currency",
+				"mobile_number",
+			],
+			as_dict=1,
 		)
+
 		payment_payload = frappe._dict()
 		payment_payload.doc = payment_order.as_dict(convert_dates_to_str=True)
+		payment_payload.doc.otp = otp
 		payment_payload.doc.update(
 			{
-				"company_account_number": bank_account.bank_account_no,
+				"bank": bank_account.bank,
+				"company_account_number": bank_account.bank_account_no
+				or bank_account.iban,
 				"company_bank_account_name": bank_account.account_name,
 				"company_ifsc": bank_account.branch_code,
 				"account_currency": bank_account.currency,
 				"mobile_number": bank_account.mobile_number,
+				"swift_number": bank_account.swift_number,
 				"company_address": json.dumps(
 					get_bank_address_details(payment_order.company_bank_account)
 				),
 			}
 		)
+
 		payment_payload.method = self.get("action", "") or action
 		payment_payload.bulk_transaction = self.bulk_transaction
-		payment_payload.doc.otp = otp
+		payment_payload.inter_currency_transaction = payment_order.currency != "INR"
 
 		return payment_payload
 
@@ -280,7 +300,7 @@ class BankConnector(Document):
 										"reference_date": summary.payment_date,
 									},
 								)
-							if summary.journal_entry_account:
+							elif summary.journal_entry_account:
 								frappe.db.set_value(
 									"Journal Entry Account",
 									summary.journal_entry_account,
@@ -289,6 +309,14 @@ class BankConnector(Document):
 										"reference_number": status_details.utr_number,
 									},
 								)
+							else:
+								if (
+									payment_order.payment_order_type
+									== "Payment Request"
+								):
+									make_payment_entries(
+										payment_order.name, summary.name
+									)
 
 							self.notify_party(summary)
 
