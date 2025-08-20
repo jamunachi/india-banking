@@ -26,6 +26,7 @@ doctype_list_js = {
 override_doctype_class = {
 	"Payment Order": "india_banking.overrides.payment_order.CustomPaymentOrder",
 	"Payment Request": "india_banking.overrides.payment_request.BankPaymentRequest",
+	"Payment Reconciliation": "india_banking.overrides.payment_reconciliation.BankPaymentReconciliation",
 }
 
 doc_events = {
@@ -39,10 +40,11 @@ doc_events = {
 		"on_submit": "india_banking.india_banking.doc_events.unreconcile_payment.on_submit",
 	},
 	"Payment Entry": {
-		"on_cancel": "india_banking.india_banking.doc_events.payment_entry.on_cancel",
+		"validate": "india_banking.india_banking.doc_events.payment_entry.validate",
 	},
 	"Journal Entry": {
 		"on_cancel": "india_banking.india_banking.doc_events.journal_entry.on_cancel",
+		"validate": "india_banking.india_banking.doc_events.journal_entry.validate",
 	},
 }
 
