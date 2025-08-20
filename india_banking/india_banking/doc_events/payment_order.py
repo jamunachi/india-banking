@@ -1,12 +1,7 @@
 import ast
 
 import frappe
-from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
-	get_accounting_dimensions,
-)
-from erpnext.accounts.doctype.payment_entry.payment_entry import get_split_invoice_rows
 from frappe import _, parse_json
-from frappe.utils import flt, nowdate
 
 
 @frappe.whitelist()
@@ -53,196 +48,94 @@ def process_payment_requests(payment_order_summary):
 
 
 @frappe.whitelist()
-def make_payment_entries(docname):
-	def _append_reference(
-		pe, reference, reference_amount, allocated_amount=None, payment_term=None
-	):
-		pe.append(
-			"references",
-			{
-				"reference_doctype": reference.reference_doctype,
-				"reference_name": reference.reference_name,
-				"total_amount": flt(reference_amount),
-				"allocated_amount": flt(allocated_amount) or flt(reference_amount),
-				"payment_term": payment_term,
-				"payment_request": reference.payment_request,
-			},
-		)
-
-	payment_order_doc = frappe.get_doc("Payment Order", docname)
+def make_payment_entries(payment_order, summary_name=None):
+	payment_order_doc = frappe.get_doc("Payment Order", payment_order)
 	"""create entry"""
-	frappe.flags.ignore_account_permission = True
 	for row in payment_order_doc.summary:
-		if not row.summary_references:
-			# Restricting 'NOT EXISTS' summary references.
-			frappe.throw(_("Summary reference mismatch"))
+		if summary_name and summary_name != row.name:
+			continue
+		try:
+			create_outward_payment_entry(
+				payment_order_doc.name, payment_order_doc.company_bank_account, row.name
+			)
+		except Exception as e:
+			log_id = frappe.log_error(
+				f"Payment Entry Creation Failed for {row.name} in Payment Order {payment_order}",
+				frappe.get_traceback(),
+			)
+			frappe.db.set_value(
+				"Payment Order Summary",
+				row.name,
+				"payment_entry_creation_failed_reason",
+				f"Error Log({log_id}: {e})",
+			)
 
-		pe = frappe.new_doc("Payment Entry")
-		pe.payment_type = "Pay"
-		pe.payment_entry_type = "Pay"
-		pe.company = payment_order_doc.company
-		pe.cost_center = row.cost_center
-		pe.project = row.project
-		pe.posting_date = nowdate()
-		if frappe.get_single(
-			"India Banking Settings"
-		).use_payment_order_date_as_payment_entry_date:
-			pe.posting_date = payment_order_doc.posting_date
-		pe.mode_of_payment = "Wire Transfer"
-		pe.party_type = row.party_type
-		pe.party = row.party
-		pe.bank_account = payment_order_doc.company_bank_account
-		pe.party_bank_account = row.bank_account
-		if pe.party_type == "Supplier":
-			pe.ensure_supplier_is_not_blocked()
-		pe.payment_order = payment_order_doc.name
-		pe.paid_from = payment_order_doc.account
-		if row.account:
-			pe.paid_to = row.account
-		pe.paid_from_account_currency = "INR"
-		pe.paid_to_account_currency = "INR"
-		pe.paid_amount = row.amount
-		pe.received_amount = row.amount
-		pe.letter_head = frappe.db.get_value("Letter Head", {"is_default": 1}, "name")
-		pe.source_doctype = payment_order_doc.payment_order_type
 
-		for dimension in get_accounting_dimensions():
-			pe.update({dimension: row.get(dimension, "")})
-
-		summary_references = ast.literal_eval(row.summary_references)
-		if row.tax_withholding_category:
-			net_total = 0
-			for sr_name in summary_references:
-				reference = frappe.get_doc("Payment Order Reference", sr_name)
-				net_total += frappe.db.get_value(
-					"Payment Request",
-					reference.payment_request,
-					"net_total",
-				)
-
-			pe.paid_amount = net_total
-			pe.received_amount = net_total
-			pe.apply_tax_withholding_amount = 1
-			pe.tax_withholding_category = row.tax_withholding_category
-
-		for sr_name in summary_references:
-			reference = frappe.get_doc("Payment Order Reference", sr_name)
-			if not reference.is_adhoc:
-				reference_amount = frappe.db.get_value(
-					"Payment Request",
-					reference.payment_request,
-					"net_total",
-				)
-				payment_term = frappe.db.get_value(
-					"Payment Request",
-					reference.payment_request,
-					"payment_term",
-				)
-
-				if not payment_term:
-					template = frappe.db.get_value(
-						reference.reference_doctype,
-						reference.reference_name,
-						"payment_terms_template",
-					)
-					if template:
-						splited_invoice_rows = get_split_invoice_rows(
-							frappe._dict({"voucher_no": reference.reference_name}),
-							template,
-							exc_rates={
-								reference.reference_name: frappe.get_doc(
-									reference.reference_doctype,
-									reference.reference_name,
-								)
-							},
-						)
-						is_term_applied = frappe.db.get_value(
-							"Payment Terms Template",
-							template,
-							"allocate_payment_based_on_payment_terms",
-						)
-						if splited_invoice_rows and is_term_applied:
-							for term_row in splited_invoice_rows:
-								if reference_amount <= 0:
-									break
-								term_paid = (
-									frappe.get_value(
-										"Payment Entry Reference",
-										{
-											"reference_doctype": reference.reference_doctype,
-											"reference_name": reference.reference_name,
-											"payment_term": term_row.get(
-												"payment_term"
-											),
-											"docstatus": 1,
-										},
-										"sum(allocated_amount)",
-									)
-									or 0
-								)
-								per = (
-									frappe.db.get_value(
-										"Payment Term",
-										term_row.get("payment_term"),
-										"invoice_portion",
-									)
-									/ 100
-								)
-								invoice_amount = frappe.db.get_value(
-									reference.reference_doctype,
-									reference.reference_name,
-									"grand_total",
-								)
-								to_be_pay = per * invoice_amount
-								paid_amount = min(
-									reference_amount, to_be_pay - term_paid
-								)
-								if paid_amount > 0:
-									_append_reference(
-										pe,
-										reference,
-										invoice_amount,
-										allocated_amount=paid_amount,
-										payment_term=term_row.get("payment_term"),
-									)
-									reference_amount -= paid_amount
-						else:
-							_append_reference(pe, reference, reference_amount)
-					else:
-						_append_reference(pe, reference, reference_amount)
-				else:
-					_append_reference(
-						pe, reference, reference_amount, payment_term=payment_term
-					)
-		pe.update(
-			{
-				"reference_no": payment_order_doc.name,
-				"reference_date": nowdate(),
-				"remarks": "Payment Entry from Payment Order - {0}".format(
-					payment_order_doc.name
-				),
-			}
+def create_outward_payment_entry(payment_order, company_bank_account, summary_name):
+	summary_references = frappe.get_value(
+		"Payment Order Summary", summary_name, "summary_references"
+	)
+	if not summary_references:
+		frappe.throw(
+			_("No references found for Payment Order Summary {0}").format(summary_name)
 		)
-		pe.setup_party_account_field()
-		pe.set_missing_values()
-		pe.validate()
 
-		group_by_invoices(pe)
+	summary_references = ast.literal_eval(summary_references)
 
-		pe.insert(ignore_permissions=True, ignore_mandatory=True)
-		pe.submit()
+	success_payment_entries = []
+	existing_payment_entries = []
 
-		# add payment entry reference in summary row
-		frappe.db.set_value("Payment Order Summary", row.name, "payment_entry", pe.name)
+	for reference in summary_references:
+		payment_request, payment_entry = frappe.get_value(
+			"Payment Order Reference", reference, ["payment_request", "payment_entry"]
+		)
+		if payment_entry:
+			existing_payment_entries.append(payment_entry)
+			frappe.msgprint(
+				_(
+					"Payment Entry already exists for Payment Order Reference {0}"
+				).format(reference)
+			)
+			continue
 
+		if not payment_request:
+			# ignore payment entry creation if payment request is not found
+			frappe.msgprint(
+				_("Payment Request not found for Payment Order Reference {0}").format(
+					reference
+				)
+			)
+			continue
 
-def group_by_invoices(self):
-	grouped_references = {}
-	if self.references:
-		for ref in self.references:
-			key = (ref.reference_name, ref.reference_doctype, ref.payment_term)
-			if key not in grouped_references:
-				grouped_references[key] = ref
-			else:
-				grouped_references[key].allocated_amount += ref.allocated_amount
-		self.references = list(grouped_references.values())
+		payment_request = frappe.get_doc("Payment Request", payment_request)
+		payment_entry = payment_request.create_payment_entry(
+			submit=True, payment_order=payment_order, bank_account=company_bank_account
+		)
+		if payment_entry:
+			success_payment_entries.append(payment_entry)
+			frappe.db.set_value(
+				"Payment Order Reference",
+				reference,
+				"payment_entry",
+				payment_entry.name,
+			)
+
+	if success_payment_entries:
+		success_payment_entries.extend(existing_payment_entries)
+		frappe.db.set_value(
+			"Payment Order Summary",
+			summary_name,
+			"payment_entry",
+			", ".join(set(success_payment_entries)),
+		)
+		frappe.msgprint(
+			_(
+				"Payment Entries created successfully for Payment Order Summary {0}"
+			).format(summary_name)
+		)
+	else:
+		frappe.msgprint(
+			_("No Payment Entries were created for Payment Order Summary {0}").format(
+				summary_name
+			)
+		)
