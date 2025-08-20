@@ -10,6 +10,7 @@ PAYMENT_SUMMARY_FIELDS = [
 	"reference_name",
 	"payment_entry",
 	"journal_entry_account",
+	"currency",
 ]
 
 DEFAULT_MODE_OF_TRANSFERS = [
@@ -57,6 +58,8 @@ STD_BANK_LIST = [
 	"HDFC Bank",
 	"ICICI Bank",
 	"Kotak Mahindra Bank",
+	"UNION Bank",
+	"HSBC Bank",
 ]
 
 DEFAULT_ROLES = ["Payment Manager"]
@@ -121,3 +124,6 @@ DEFAULT_WORKFLOW_LIST = [
 ]
 
 ALLOWED_PAYMENT_DOCTYPE = ["Payment Request", "Payment Entry", "Bank Entry(JV)"]
+MULTI_CURRENCY_ENABLED_BANKS = [
+	"HSBC Bank",
+]
